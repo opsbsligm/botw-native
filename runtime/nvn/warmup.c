@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "../rt.h"
+#include "../platform/deck_hardware.h"
 #include "maxwell/shader.h"
 #include "precompile.h"
 #include "warmup.h"
@@ -51,7 +52,8 @@ static void *worker(void *arg) {
     // g_romfs_dir is the romfs folder itself (main.c boot: <root>/romfs): pass it, not a /romfs on it
     const char *romfs = g_romfs_dir ? g_romfs_dir : "";
     const char *deck = getenv("SteamDeck");
-    bool translations_only = deck && !strcmp(deck, "1") && !getenv("SAVAGEWIND_SHADER_WARMUP");
+    bool translations_only = !getenv("SAVAGEWIND_SHADER_WARMUP") &&
+                             ((deck && !strcmp(deck, "1")) || deck_hardware());
     bool ok = translations_only ? shader_precompile_translations(&g_pc, romfs) : shader_precompile_run(&g_pc, romfs);
     if (atomic_load(&sw_renderer_generation) != gen) { if (atomic_load(&g_run_gen) == gen) g_running = false; return 0; }  // (a reboot mid-run: drop its flag so the next boot can start again)
     if (atomic_load(&g_run_gen) == gen) g_running = false;  // (cleared in every path, before the share below: the share
