@@ -3,7 +3,9 @@
 // (an empty pipeline cache) or the first visit of a place never walked before still meets shaders that compile
 // on the spot. The warm-up keeps filling those caches in the background of a running game: every translation and
 // pipeline library the game could need (runtime/nvn/precompile.h), in its own thread with the setup's worker
-// count and RAM budget, the game's own caches updated as it goes. Off with SAVAGEWIND_SHADER_WARMUP=0; =2 makes
+// count and RAM budget, the game's own caches updated as it goes. On Steam Deck the automatic mode schedules
+// translations during play; use full precompilation separately. SAVAGEWIND_SHADER_WARMUP=0 disables it; =1
+// explicitly runs full background warm-up; =2 makes
 // the boot's first frame that looks like gameplay wait for it (tests). It starts once per boot at the first
 // presented frame, when its record (cache/precompiled.txt) is not complete, and it stops on its own when it is.
 #pragma once
