@@ -21,11 +21,13 @@ typedef struct {
     char version[128], date[32];
 } SwPrecompileRecord;
 
-static bool sw_precompile_record_complete(const SwPrecompileRecord *r) {
+static bool sw_precompile_translations_complete(const SwPrecompileRecord *r) {
     return r->shaders > 0 && r->translations >= r->shaders && r->made >= 0 && r->cached >= 0 && r->failed == 0 &&
-           r->made <= r->translations && r->cached == r->translations - r->made &&
-           r->pipelines_requested >= 0 && r->pipelines_built == r->pipelines_requested &&
-           r->pipelines_checked == 1;
+           r->made <= r->translations && r->cached == r->translations - r->made;
+}
+static bool sw_precompile_record_complete(const SwPrecompileRecord *r) {
+    return sw_precompile_translations_complete(r) && r->pipelines_requested >= 0 &&
+           r->pipelines_built == r->pipelines_requested && r->pipelines_checked == 1;
 }
 static bool sw_precompile_record_line(FILE *f, char *line, size_t size) {
     if (!fgets(line, (int)size, f)) return false;

@@ -1,8 +1,9 @@
 // In-play background shader warm-up (runtime/nvn/warmup.h). The engine is the setup's full precompilation
 // (runtime/nvn/precompile.h: every shader of the game's own RomFS translated and compiled into the caches the
 // game reads, then its pipeline libraries into the pipeline caches) - here it runs as one background thread of
-// a running game, after the boot's pipeline pre-warm (exec.c pso_init) has done what it can from the recorded
-// list: the game plays, the warm-up fills what is left.
+// a running game, after the boot's pipeline pre-warm (exec.c pso_init) applies the recorded list.
+// The automatic Steam Deck launch translates shaders in the background. Pipeline precompilation competes
+// with the renderer there, so the full pipeline warm-up is reserved for setup or an explicit override.
 //
 // What makes it safe in play: the caches it writes are the game's own, and all of them are already shared by the
 // game's own worker threads - the translation table (shaders.c xlate_lock), cache/xlate and cache/spirv (one
@@ -25,6 +26,7 @@
 #include <string.h>
 
 #include "../rt.h"
+#include "../platform/deck_hardware.h"
 #include "maxwell/shader.h"
 #include "precompile.h"
 #include "warmup.h"
@@ -43,12 +45,16 @@ static _Atomic bool g_started;
 
 static void *worker(void *arg) {
     (void)arg;
-    uint64_t gen = atomic_load(&sw_renderer_generation);  // (a reboot in the middle: its caches are not ours)
+    uint64_t gen = atomic_load(&g_run_gen);  // the renderer generation that requested this warm-up
     if (atomic_load(&sw_renderer_generation) != gen) { if (atomic_load(&g_run_gen) == gen) g_running = false; return 0; }
     maxwell_gmem_base = HEAP_BASE;   // (as the game translates: global memory relative to the guest heap)
     maxwell_gmem_size = HEAP_MAX;
     // g_romfs_dir is the romfs folder itself (main.c boot: <root>/romfs): pass it, not a /romfs on it
-    bool ok = shader_precompile_run(&g_pc, g_romfs_dir ? g_romfs_dir : "");
+    const char *romfs = g_romfs_dir ? g_romfs_dir : "";
+    const char *deck = getenv("SteamDeck");
+    bool translations_only = !getenv("SAVAGEWIND_SHADER_WARMUP") &&
+                             ((deck && !strcmp(deck, "1")) || deck_hardware());
+    bool ok = translations_only ? shader_precompile_translations(&g_pc, romfs) : shader_precompile_run(&g_pc, romfs);
     if (atomic_load(&sw_renderer_generation) != gen) { if (atomic_load(&g_run_gen) == gen) g_running = false; return 0; }  // (a reboot mid-run: drop its flag so the next boot can start again)
     if (atomic_load(&g_run_gen) == gen) g_running = false;  // (cleared in every path, before the share below: the share
     // is the signal that this run is over, and frame() keys its next start on the flag being down)
@@ -60,8 +66,9 @@ static void *worker(void *arg) {
         LOG("[warmup] %s\n", g_pc.why);
     } else {
         g_share = 1000;
-        LOG("[warmup] done in %.0f s: %d shaders, %d translations (%d made, %d cached, %d failed)\n", g_pc.seconds,
-            g_pc.shaders, g_pc.keys, g_pc.made, g_pc.cached, g_pc.failed);
+        LOG("[warmup] %s in %.0f s: %d shaders, %d translations (%d made, %d cached, %d failed)\n",
+            translations_only ? "translations ready; full pipeline precompile deferred" : "done",
+            g_pc.seconds, g_pc.shaders, g_pc.keys, g_pc.made, g_pc.cached, g_pc.failed);
     }
     return NULL;
 }

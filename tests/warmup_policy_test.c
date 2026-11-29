@@ -40,29 +40,33 @@ void SDL_Delay(Uint32 ms) {  // (a real block: the no-op stub turns the poll loo
 }
 static _Atomic int test_status;
 static _Atomic int test_calls, test_running, test_release, test_parking;
+static bool translations_expected;
 static char test_romfs[1100];  // (the romfs path the engine received: the worker must pass g_romfs_dir itself)
 int shader_precompile_status(int *shaders, char *date, int n) { (void)shaders; (void)date; (void)n; return atomic_load(&test_status); }
 bool shader_precompile_available(void) { return true; }
 float shader_precompile_progress(const ShaderPrecompile *p) {
     int st = atomic_load(&p->state), d = atomic_load(&p->done), t = atomic_load(&p->total);
-    if (st == SP_DONE) return 1;
+    if (st == SP_DONE || st == SP_TRANSLATIONS_READY) return 1;
     return t > 0 ? (float)d / (float)t : 0;
 }
-bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
+static bool test_precompile(ShaderPrecompile *p, const char *romfs, bool translations) {
+    assert(translations == translations_expected);
     snprintf(test_romfs, sizeof test_romfs, "%s", romfs);
     atomic_fetch_add(&test_calls, 1);
     atomic_store(&test_running, 1);
-    atomic_store(&p->state, SP_COMPILING);
+    atomic_store(&p->state, translations ? SP_TRANSLATING : SP_COMPILING);
     atomic_store(&p->total, 100);
     atomic_store(&p->done, 50);  // force an in-progress fraction, so an erroneous 0..1000 scale cannot pass
     atomic_store(&test_parking, 1);  // (the test holds this run: it waits here until it says otherwise)
     while (!atomic_load(&test_release) && !atomic_load(&p->cancel)) SDL_Delay(1);  // (the engine sees a cancel in its compile)
     atomic_store(&test_parking, 0);
     if (atomic_load(&p->cancel)) { atomic_store(&p->state, SP_CANCELLED); return false; }
-    atomic_store(&p->state, SP_DONE);
+    atomic_store(&p->state, translations ? SP_TRANSLATIONS_READY : SP_DONE);
     atomic_store(&test_running, 0);
     return true;
 }
+bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) { return test_precompile(p, romfs, false); }
+bool shader_precompile_translations(ShaderPrecompile *p, const char *romfs) { return test_precompile(p, romfs, true); }
 
 static void wait_calls(int want) {
     for (int i = 0; i < 200000 && atomic_load(&test_calls) < want; i++) SDL_Delay(1);
@@ -72,7 +76,7 @@ static void wait_done(void) {
     // the worker sets g_share last in the success path (after the engine already reached SP_DONE), so
     // the share - not the state - is the synchronization point a finished run leaves behind
     for (int i = 0; i < 200000 && sw_warmup_share() != 1000; i++) SDL_Delay(1);
-    assert(sw_warmup_state() == SP_DONE && sw_warmup_share() == 1000);
+    assert(sw_warmup_state() == (translations_expected ? SP_TRANSLATIONS_READY : SP_DONE) && sw_warmup_share() == 1000);
 }
 
 
@@ -86,7 +90,7 @@ static void wait_running(int n) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
+    translations_expected = argc == 2 && !strcmp(argv[1], "--translations-only");
     // the runs the test holds in SP_COMPILING need the release flag down, so the run parks in its loop instead
     // of finishing; a flag left up by an earlier run races every such assertion.
     atomic_store(&test_release, 0);
@@ -128,7 +132,7 @@ int main(int argc, char **argv) {
     wait_calls(3);
     wait_running(3);
     atomic_store(&test_release, 0);
-    assert(sw_warmup_state() == SP_COMPILING);
+    assert(sw_warmup_state() == (translations_expected ? SP_TRANSLATING : SP_COMPILING));
     sw_warmup_cancel();
     for (int i = 0; i < 200000 && sw_warmup_state() != SP_CANCELLED; i++) SDL_Delay(1);
     assert(sw_warmup_state() == SP_CANCELLED);
@@ -162,7 +166,7 @@ int main(int argc, char **argv) {
         atomic_store(&test_release, 1);
     }
     wait_done();
-    assert(sw_warmup_state() == SP_DONE);
+    assert(sw_warmup_state() == (translations_expected ? SP_TRANSLATIONS_READY : SP_DONE));
     assert(!sw_warmup_wait_needed());
     // 7. a reboot in the middle of a run: the old run's caches are not this renderer's; it drops them, and the
     // next boot's first frame starts again (its early exit must not leave the "running" flag behind)

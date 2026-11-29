@@ -202,8 +202,9 @@ float shader_precompile_progress(const ShaderPrecompile *p) {
     switch (st) {
     case SP_READING: return 0.02f * f;
     case SP_COMPILING: return 0.02f + 0.33f * f;
+    case SP_TRANSLATING: return 0.02f + 0.98f * f;
     case SP_PIPELINES: return 0.35f + 0.65f * f;
-    case SP_DONE: return 1;
+    case SP_DONE: case SP_TRANSLATIONS_READY: return 1;
     default: return 0;
     }
 }
@@ -270,14 +271,14 @@ int shader_precompile_status(int *shaders, char *date, int n) {
     return strcmp(record.version, vk_shader_version()) || !vk_precompiled_cache_ok() ? 2 : 1;
 }
 
-bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
+static bool precompile(ShaderPrecompile *p, const char *romfs, bool translations_only) {
     uint64_t t0 = SDL_GetTicksNS();
     char path[512];
     status_path(path, sizeof path);
     p->shaders = p->keys = p->made = p->cached = p->failed = p->pipelines = 0;
     p->why[0] = 0;
     // A new attempt cannot inherit an earlier run's completion claim.
-    if (remove(path) && errno != ENOENT) {
+    if (!translations_only && remove(path) && errno != ENOENT) {
         snprintf(p->why, sizeof p->why, "Could not invalidate the previous shader warm-up record; cached work retained.");
         atomic_store(&p->state, SP_FAILED);
         return false;
@@ -357,7 +358,7 @@ bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
     bool cache_saved = false;
     atomic_store(&p->done, 0);
     atomic_store(&p->total, njobs);
-    atomic_store(&p->state, SP_COMPILING);
+    atomic_store(&p->state, translations_only ? SP_TRANSLATING : SP_COMPILING);
     int nt = SDL_GetNumLogicalCPUCores();
     if (nt < 1) nt = 1;
     if (nt > 32) nt = 32;
@@ -372,7 +373,7 @@ bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
     // (in a walk where the driver had seen nothing: 12.7 -> 8.4 s of compiles on the render thread), since a later
     // draw with other blending, target formats or write masks costs the driver much of a compile again.
     bool graphics = !g_vk.gpl && getenv("SAVAGEWIND_PRECOMPILE_PIPELINES") != NULL;
-    if (g_vk.dev && !atomic_load(&p->cancel) && !getenv("SAVAGEWIND_PRECOMPILE_NO_PIPELINES")) {
+    if (!translations_only && g_vk.dev && !atomic_load(&p->cancel) && !getenv("SAVAGEWIND_PRECOMPILE_NO_PIPELINES")) {
         pipelines_checked = true;
         int *first = malloc(sizeof *first * (size_t)(set.nshaders ? set.nshaders : 1));  // shader -> its predicted job
         for (int i = 0; i < set.nshaders; i++) first[i] = -1;
@@ -447,6 +448,16 @@ bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
         .made = p->made, .cached = p->cached, .failed = p->failed,
         .pipelines_requested = w.npairs, .pipelines_built = p->pipelines,
         .pipelines_checked = pipelines_checked};
+    if (translations_only) {
+        if (!sw_precompile_translations_complete(&record)) {
+            snprintf(p->why, sizeof p->why, "Shader translation incomplete (%d failed). Cached work retained for retry.",
+                     p->failed);
+            atomic_store(&p->state, SP_FAILED);
+            return false;
+        }
+        atomic_store(&p->state, SP_TRANSLATIONS_READY);
+        return true;
+    }
     if (p->failed || !sw_precompile_record_complete(&record) || !cache_saved) {
         remove(path);  // Keep the compiled caches, never a previous completion claim.
         snprintf(p->why, sizeof p->why, "%d shader translations failed; %d/%d pipelines built%s%s. Cached work retained for retry.",
@@ -466,4 +477,12 @@ bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
     }
     atomic_store(&p->state, SP_DONE);
     return true;
+}
+
+bool shader_precompile_run(ShaderPrecompile *p, const char *romfs) {
+    return precompile(p, romfs, false);
+}
+
+bool shader_precompile_translations(ShaderPrecompile *p, const char *romfs) {
+    return precompile(p, romfs, true);
 }

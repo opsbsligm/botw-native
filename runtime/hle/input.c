@@ -28,6 +28,7 @@
 #include "../vibration.h"
 #include "../menu_confirm.h"
 #include "../game_sites.h"
+#include "../platform/deck_hardware.h"
 
 enum {
     BTN_A = 0, BTN_B, BTN_X, BTN_Y, BTN_LSTICK, BTN_RSTICK, BTN_L, BTN_R, BTN_ZL, BTN_ZR, BTN_PLUS, BTN_MINUS,
@@ -365,24 +366,6 @@ static _Atomic int pad_family;
 // controller. The Deck's own pad can be absent from the game's view: Steam Input in desktop mode hands SDL an
 // abstracted device, and a keyboard or touch tap before the first pad event would otherwise pick the Switch
 // prompts and the whole control-help diagram. Only the automatic setting uses this; an explicit override wins.
-static int deck_hardware(void) {
-    static _Atomic int cached = -1;  // (input_pad_family answers from any thread: the glyph upload asks for the family)
-    const char *root = getenv("SAVAGEWIND_DMI_ROOT");
-    char path[1024];
-    int override = root && *root;
-    if (cached >= 0 && !override) return cached;  // the production answer is stable; an override re-reads every call
-    if (!override) root = "/sys/class/dmi/id";
-    if (snprintf(path, sizeof path, "%s/sys_vendor", root) >= (int)sizeof path) return override ? 0 : (cached = 0);
-    FILE *f = fopen(path, "re");
-    if (!f) return override ? 0 : (cached = 0);
-    char vendor[64] = {0};
-    size_t read = fread(vendor, 1, sizeof vendor - 1, f);
-    fclose(f);
-    while (read && (vendor[read - 1] == '\n' || vendor[read - 1] == '\r')) vendor[--read] = 0;
-    int deck = strcmp(vendor, "Valve") ? 0 : 1;
-    if (!override) cached = deck;  // only the real machine's answer is stored as final
-    return deck;
-}
 static void note_family(void) {
     int f = 0;
     if (pad) switch (SDL_GetGamepadType(pad)) {

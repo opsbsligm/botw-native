@@ -41,15 +41,17 @@ void control_bar_draw(float) {
                 int st=sw_warmup_state();
                 const char *wst;
                 if(st==SP_READING) wst=t("Reading the game's shader data...","正在读取游戏着色器数据…");
+                else if(st==SP_TRANSLATING) wst=t("Translating shaders...","正在翻译着色器…");
                 else if(st==SP_COMPILING) wst=t("Compiling shaders...","正在编译着色器…");
                 else if(st==SP_PIPELINES) wst=t("Building render pipelines...","正在构建渲染管线…");
                 else if(st==SP_DONE) wst=t("Complete","已完成");
+                else if(st==SP_TRANSLATIONS_READY) wst=t("Shader translations ready","着色器翻译已完成");
                 else if(st==SP_FAILED) wst=t("Failed","失败");
                 else if(st==SP_CANCELLED) wst=t("Stopped","已停止");
                 else wst=t("Not started","未开始");
                 nd_ui_label(t("Background shader warm-up","背景着色器预热"));
-                nd_ui_status(wst, st==SP_FAILED?-1:(st==SP_DONE?1:0));
-                if(st==SP_READING||st==SP_COMPILING||st==SP_PIPELINES)
+                nd_ui_status(wst, st==SP_FAILED?-1:(st==SP_DONE||st==SP_TRANSLATIONS_READY?1:0));
+                if(st==SP_READING||st==SP_COMPILING||st==SP_TRANSLATING||st==SP_PIPELINES)
                     if(ImGui::Button(t("Stop","停止"),ImVec2(-1,44))) sw_warmup_cancel();
             }
             nd_ui_label(t("Frame cap","帧率上限"));

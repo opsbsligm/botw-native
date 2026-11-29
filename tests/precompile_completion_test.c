@@ -64,7 +64,12 @@ bool vk_pso_warm(const ShaderInfo *v, const ShaderInfo *f, const uint8_t kinds[3
     (void)v; (void)f; (void)kinds; return !fail_pipeline;
 }
 bool vk_pso_warm_compute(const ShaderInfo *info, const uint32_t local[3]) { (void)info; (void)local; return !fail_pipeline; }
-bool vk_pso_warm_stage(const ShaderInfo *info, int stage) { (void)info; (void)stage; return !fail_pipeline; }
+static _Atomic int pipeline_attempts;
+bool vk_pso_warm_stage(const ShaderInfo *info, int stage) {
+    (void)info; (void)stage;
+    atomic_fetch_add(&pipeline_attempts, 1);
+    return !fail_pipeline;
+}
 
 static void write_text(const char *path, const char *text) {
     FILE *f = fopen(path, "w"); assert(f);
@@ -90,6 +95,18 @@ int main(void) {
     assert(atomic_load(&success.state) == SP_DONE && success.failed == 0 && success.pipelines == 1);
     int shaders = 0; char day[32];
     assert(shader_precompile_status(&shaders, day, sizeof day) == 1 && shaders == 1 && *day);
+    // In-play translation neither schedules pipelines nor rewrites their complete record.
+    int attempts = atomic_load(&pipeline_attempts);
+    ShaderPrecompile translated = {0};
+    assert(shader_precompile_translations(&translated, "synthetic") && translated.pipelines == 0);
+    assert(atomic_load(&translated.state) == SP_TRANSLATIONS_READY && shader_precompile_progress(&translated) == 1);
+    assert(atomic_load(&pipeline_attempts) == attempts && shader_precompile_status(NULL, NULL, 0) == 1);
+    fail_translation = true;
+    ShaderPrecompile partial = {0};
+    assert(!shader_precompile_translations(&partial, "synthetic"));
+    assert(atomic_load(&partial.state) == SP_FAILED && partial.failed == 1);
+    assert(atomic_load(&pipeline_attempts) == attempts && shader_precompile_status(NULL, NULL, 0) == 1);
+    fail_translation = false;
     shader_version = "new-translator/spirv";
     assert(shader_precompile_status(NULL, NULL, 0) == 2);
     shader_version = "synthetic-translator/spirv";
@@ -103,6 +120,10 @@ int main(void) {
     assert(atomic_load(&failed.state) == SP_FAILED && failed.failed == 1);
     assert(shader_precompile_status(NULL, NULL, 0) == 0);
     retained_cache(); fail_translation = false;
+    ShaderPrecompile only_translated = {0};
+    assert(shader_precompile_translations(&only_translated, "synthetic"));
+    assert(atomic_load(&only_translated.state) == SP_TRANSLATIONS_READY && shader_precompile_status(NULL, NULL, 0) == 0);
+    assert(atomic_load(&pipeline_attempts) == attempts);
     // Translation success is insufficient when a requested pipeline fails.
     fail_pipeline = true;
     ShaderPrecompile pipeline = {0};
